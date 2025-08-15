@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  database:
+    image: postgres:15-alpine
+    container_name: 3goodwords-db
+    environment:
+      POSTGRES_DB: 3goodwords
+      POSTGRES_USER: 3goodwords_user
+      POSTGRES_PASSWORD: 3goodwords_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/database.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U 3goodwords_user -d 3goodwords"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: 3goodwords-backend
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://3goodwords_user:3goodwords_password@database:5432/3goodwords
+      STRIPE_SECRET_KEY: sk_test_51234567890abcdef
+      STRIPE_PUBLISHABLE_KEY: pk_test_51234567890abcdef
+      STRIPE_WEBHOOK_SECRET: whsec_1234567890abcdef
+      FRONTEND_URL: http://localhost:3001
+      JWT_SECRET: your-local-jwt-secret-key-for-development
+    ports:
+      - "3000:3000"
+    depends_on:
+      database:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: npm run dev
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Frontend Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: 3goodwords-frontend
+    environment:
+      VITE_API_URL: http://localhost:3000
+      VITE_STRIPE_PUBLISHABLE_KEY: pk_test_51234567890abcdef
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: npm run dev -- --host 0.0.0.0 --port 3001
+
+  # Stripe CLI for webhook forwarding (optional)
+  stripe-cli:
+    image: stripe/stripe-cli:latest
+    container_name: 3goodwords-stripe
+    environment:
+      STRIPE_API_KEY: sk_test_51234567890abcdef
+    command: listen --forward-to backend:3000/api/stripe/webhook
+    depends_on:
+      - backend
+    profiles:
+      - stripe
+
+volumes:
+  postgres_data:
+
+networks:
+  default:
+    name: 3goodwords-network
+
